@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,8 +15,8 @@ import (
 	"github.com/journeycodesayush/devlog/internal/store"
 )
 
-func printHelp() {
-	fmt.Println(`devlog - a terminal-based devlog tool
+func printHelp(w io.Writer) {
+	fmt.Fprintln(w, `devlog - a terminal-based devlog tool
 
 Usage:
   devlog <command> [arguments]
@@ -42,125 +44,140 @@ func openStore() (*store.SQLiteStore, error) {
 	return store.New(filepath.Join(dbDir, "devlog.db"))
 }
 
-func printEntries(list []entry.Entry) {
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tTIME\tTAG\tPROJECT\tMESSAGE")
+func printEntries(w io.Writer, list []entry.Entry) {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tTIME\tTAG\tPROJECT\tMESSAGE")
 	for _, ent := range list {
-		fmt.Fprintln(w, strings.Join(ent.Fields(), "\t"))
+		fmt.Fprintln(tw, strings.Join(ent.Fields(), "\t"))
 	}
-	w.Flush()
+	tw.Flush()
 }
 
-func main() {
-	if len(os.Args) < 2 {
-		printHelp()
-		os.Exit(1)
+// parse runs fs.Parse and reports whether the command should continue.
+// If not, code is the exit code to return (0 for -h, 2 for a bad flag).
+func parse(fs *flag.FlagSet, args []string) (code int, ok bool) {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0, false
+		}
+		return 2, false
+	}
+	return 0, true
+}
+
+func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	return fs
+}
+
+// run executes one devlog invocation. args excludes the program name.
+func run(args []string, stdout, stderr io.Writer, open func() (*store.SQLiteStore, error)) int {
+	if len(args) < 1 {
+		printHelp(stdout)
+		return 1
 	}
 
-	switch os.Args[1] {
+	cmd, rest := args[0], args[1:]
+
+	switch cmd {
 	case "add", "list", "search", "delete":
 	case "help":
-		printHelp()
-		os.Exit(0)
+		printHelp(stdout)
+		return 0
 	default:
-		printHelp()
-		os.Exit(1)
+		printHelp(stdout)
+		return 1
 	}
 
-	st, err := openStore()
+	st, err := open()
 	if err != nil {
-		fmt.Printf("Error: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(stdout, "Error: %v\n", err)
+		return 1
 	}
 	defer st.Close()
 
-	switch os.Args[1] {
+	switch cmd {
 	case "add":
-		addCmd := flag.NewFlagSet("add", flag.ExitOnError)
-		tag := addCmd.String("t", "", "tag for the entry")
-		addCmd.Parse(os.Args[2:])
-
-		if addCmd.NArg() != 1 {
-			fmt.Println("Usage: devlog add [-t tag] \"message\"")
-			os.Exit(1)
+		fs := newFlagSet("add", stderr)
+		tag := fs.String("t", "", "tag for the entry")
+		if code, ok := parse(fs, rest); !ok {
+			return code
 		}
-
-		message := addCmd.Arg(0)
-		if err := st.Add(message, *tag); err != nil {
-			fmt.Println("Error adding entry: ", err)
-			os.Exit(1)
+		if fs.NArg() != 1 {
+			fmt.Fprintln(stdout, "Usage: devlog add [-t tag] \"message\"")
+			return 1
 		}
-		fmt.Println("Entry added successfully")
+		if err := st.Add(fs.Arg(0), *tag); err != nil {
+			fmt.Fprintln(stdout, "Error adding entry:", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "Entry added successfully")
+
 	case "list":
-		listCmd := flag.NewFlagSet("list", flag.ExitOnError)
-		n := listCmd.Int("n", 0, "show only the latest n entries (0 = all)")
-
-		listCmd.Parse(os.Args[2:])
-
-		if listCmd.NArg() > 0 || *n < 0 {
-			fmt.Println("Usage: devlog list [-n count]")
-			os.Exit(1)
+		fs := newFlagSet("list", stderr)
+		n := fs.Int("n", 0, "show only the latest n entries (0 = all)")
+		if code, ok := parse(fs, rest); !ok {
+			return code
 		}
-
+		if fs.NArg() > 0 || *n < 0 {
+			fmt.Fprintln(stdout, "Usage: devlog list [-n count]")
+			return 1
+		}
 		list, err := st.List(*n)
 		if err != nil {
-			fmt.Println("Error listing entries:", err)
-			os.Exit(1)
+			fmt.Fprintln(stdout, "Error listing entries:", err)
+			return 1
 		}
-
 		if len(list) == 0 {
-			fmt.Println("No entries.")
-			break
+			fmt.Fprintln(stdout, "No entries.")
+			return 0
 		}
+		printEntries(stdout, list)
 
-		printEntries(list)
-	case "delete":
-		deleteCmd := flag.NewFlagSet("delete", flag.ExitOnError)
-		deleteCmd.Parse(os.Args[2:])
-
-		if deleteCmd.NArg() < 1 {
-			fmt.Println("Usage: devlog delete <id>")
-			os.Exit(1)
-		}
-
-		id, err := strconv.Atoi(deleteCmd.Arg(0))
-		if err != nil {
-			fmt.Println("Invalid id:", deleteCmd.Arg(0))
-			os.Exit(1)
-		}
-
-		err = st.Delete(id)
-		if err != nil {
-			fmt.Println("Error deleting message with id: ", id)
-			os.Exit(1)
-		}
 	case "search":
-		searchCmd := flag.NewFlagSet("search", flag.ExitOnError)
-
-		searchCmd.Parse(os.Args[2:])
-
-		if searchCmd.NArg() != 1 {
-			fmt.Println("Usage: devlog search \"keyword\"")
-			os.Exit(1)
+		fs := newFlagSet("search", stderr)
+		if code, ok := parse(fs, rest); !ok {
+			return code
 		}
-
-		keyword := searchCmd.Arg(0)
-		matches, err := st.Search(keyword)
+		if fs.NArg() != 1 {
+			fmt.Fprintln(stdout, "Usage: devlog search \"keyword\"")
+			return 1
+		}
+		matches, err := st.Search(fs.Arg(0))
 		if err != nil {
-			fmt.Println("Error searching entries:", err)
-			os.Exit(1)
+			fmt.Fprintln(stdout, "Error searching entries:", err)
+			return 1
 		}
-
 		if len(matches) == 0 {
-			fmt.Println("No matches.")
-			break
+			fmt.Fprintln(stdout, "No matches.")
+			return 0
 		}
+		printEntries(stdout, matches)
 
-		printEntries(matches)
-	case "help":
-		printHelp()
-	default:
-		printHelp()
-		os.Exit(1)
+	case "delete":
+		fs := newFlagSet("delete", stderr)
+		if code, ok := parse(fs, rest); !ok {
+			return code
+		}
+		if fs.NArg() < 1 {
+			fmt.Fprintln(stdout, "Usage: devlog delete <id>")
+			return 1
+		}
+		id, err := strconv.Atoi(fs.Arg(0))
+		if err != nil {
+			fmt.Fprintln(stdout, "Invalid id:", fs.Arg(0))
+			return 1
+		}
+		if err := st.Delete(id); err != nil {
+			fmt.Fprintln(stdout, "Error deleting message with id:", id)
+			return 1
+		}
 	}
+
+	return 0
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, openStore))
 }
