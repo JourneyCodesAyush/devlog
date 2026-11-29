@@ -22,7 +22,7 @@ Usage:
   devlog <command> [arguments]
 
 Commands:
-  add [-t tag] "message"      Add a new entry
+  add [-t tag] -m "message"   Add a new entry
   list [-n count]             List entries (latest first; all if -n omitted)
   search "keyword"            Search entries by keyword
   delete <id>                 Delete an entry by id
@@ -101,17 +101,22 @@ func run(args []string, stdout, stderr io.Writer, open func() (*store.SQLiteStor
 	case "add":
 		fs := newFlagSet("add", stderr)
 		tag := fs.String("t", "", "tag for the entry")
+		message := fs.String("m", "", "message")
+
 		if code, ok := parse(fs, rest); !ok {
 			return code
 		}
-		if fs.NArg() != 1 {
-			fmt.Fprintln(stdout, "Usage: devlog add [-t tag] \"message\"")
+
+		if fs.NArg() != 0 || *message == "" {
+			fmt.Fprintln(stdout, `Usage: devlog add [-t tag] -m "message"`)
 			return 1
 		}
-		if err := st.Add(fs.Arg(0), *tag); err != nil {
-			fmt.Fprintln(stdout, "Error adding entry:", err)
+
+		if err := st.Add(*message, *tag); err != nil {
+			fmt.Fprintln(stderr, "Error adding entry:", err)
 			return 1
 		}
+
 		fmt.Fprintln(stdout, "Entry added successfully")
 
 	case "list":
