@@ -73,22 +73,24 @@ go build .
 ## Usage
 
 ```text
-devlog add [-t tag] "message"   Add a new entry
-devlog list [-n count]          List entries, newest first (all if -n omitted)
-devlog search "keyword"         Search entry messages
-devlog delete <id>              Delete an entry by id
-devlog help                     Show help
+devlog add [-t tag] -m "message"  Add a new entry
+devlog list [-n count]            List entries, newest first (all if -n omitted)
+devlog search "keyword"           Search entry messages
+devlog delete <id>                Delete an entry by id
+devlog help                       Show help
 ```
 
-| Command  | Arguments            | Notes                                               |
-| -------- | -------------------- | --------------------------------------------------- |
-| `add`    | `[-t tag] "message"` | Exactly one message; the tag is optional            |
-| `list`   | `[-n count]`         | `-n 0` or omitted shows everything                  |
-| `search` | `"keyword"`          | Case-insensitive for ASCII; matches the message     |
-| `delete` | `<id>`               | Id is the number shown in the `ID` column of `list` |
+| Command  | Arguments               | Notes                                               |
+| -------- | ----------------------- | --------------------------------------------------- |
+| `add`    | `[-t tag] -m "message"` | Message is required via `-m`; tag is optional       |
+| `list`   | `[-n count]`            | `-n 0` or omitted shows everything                  |
+| `search` | `"keyword"`             | Case-insensitive for ASCII; matches the message     |
+| `delete` | `<id>`                  | Id is the number shown in the `ID` column of `list` |
 
 > [!IMPORTANT]
-> **Flags go before the message.** `devlog add -t work "message"` works; `devlog add "message" -t work` does not. Go's `flag` package stops parsing at the first non-flag argument.
+> **The `-m` flag is mandatory when adding an entry.**
+> Use `devlog add -m "message"` or `devlog add -t work -m "message"`.
+> Positional messages are no longer supported.
 
 Data is stored in `~/.devlog/devlog.db` (on Windows, `C:\Users\<you>\.devlog\devlog.db`). The directory and database are created on first use. Timestamps are stored in UTC and displayed in local time.
 
